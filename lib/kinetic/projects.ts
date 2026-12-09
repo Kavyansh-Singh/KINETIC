@@ -11,12 +11,14 @@ export async function requireUser() {
   return { supabase, user: data.user };
 }
 
+export class VenueQueryError extends Error {}
+
 export async function listProjects(): Promise<Project[]> {
   const { supabase, user } = await requireUser();
   const { data, error } = await supabase.from("venues").select(projectFields).eq("created_by", user.id).order("updated_at", { ascending: false });
   if (error) {
     console.error("KINETIC venues query:", error.code, error.message);
-    throw new Error("Unable to load venues. Check the existing database schema and grants.");
+    throw new VenueQueryError("Unable to load venues. Check the existing database schema and grants.");
   }
   return (data ?? []).map(mapProject);
 }
