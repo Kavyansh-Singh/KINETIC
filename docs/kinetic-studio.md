@@ -19,7 +19,7 @@ Zustand store and a React Konva canvas loaded with SSR disabled.
   snapshots. Keyboard shortcuts: Ctrl/Cmd+S, Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z,
   Ctrl/Cmd+Y, Ctrl/Cmd+D, Delete/Backspace, Escape (outside form inputs).
 - Object capacities, service and arrival rates (people/min), attraction weights
-  and dwell seconds are illustrative, editable assumptions. No simulation runs.
+  and dwell seconds are illustrative, editable assumptions. Saved venue playback uses gate rates and obstacle geometry; see docs/engine-integration.md.
 
 ## Persistence
 Autosave waits 850 ms after a committed edit. A single writer serializes snapshots;
@@ -59,6 +59,6 @@ Before starting the simulation module, verify:
   display errors and do not silently overwrite; retry a transient failure.
 - A second user cannot load or save another user's project. Dashboard thumbnails
   reflect saved edits. Test narrow mobile and desktop viewports.
-- Simulate stays disabled; no engine, fake telemetry or AI predictions.
+- Simulate opens saved-venue playback after saving. Verify live agents; no fabricated telemetry or AI predictions.
 
 Do not treat geometry-only verification as a browser or database integration pass.
