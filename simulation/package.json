@@ -1,0 +1,1 @@
+{"name":"kinetic-simulation","private":true,"type":"module","scripts":{"build":"tsc","test":"npm run build && node --test test.mjs","start":"python3 -m http.server 8000"},"devDependencies":{"typescript":"^5.8.3"}}
