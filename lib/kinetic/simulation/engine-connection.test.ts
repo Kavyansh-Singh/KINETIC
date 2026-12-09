@@ -30,3 +30,21 @@ describe("project engine adapter", () => {
     expect(() => createProjectEngine(createVenue("blank"))).toThrow(/entrance and one exit/);
   });
 });
+
+describe("partially obstructed gates", () => {
+  const base = createVenue("festival");
+  it("finds a clear point inside a partially obstructed entry", () => {
+    const entry = base.zones.find(z => z.kind === "entry")!;
+    const wall = { ...entry, id: "wall-test", kind: "wall" as const, name: "Wall", position: { x: entry.position.x + 6, y: entry.position.y }, widthMeters: 3 };
+    const geometry = geometryFromVenue({ ...base, zones: [...base.zones, wall] });
+    const p = geometry.entrances[0].point;
+    expect(p.x).toBeGreaterThan(entry.position.x);
+    expect(p.x).toBeLessThan(entry.position.x + entry.widthMeters);
+    expect(p.x < wall.position.x - .24 || p.x > wall.position.x + wall.widthMeters + .24).toBe(true);
+  });
+  it("names a fully blocked gate", () => {
+    const entry = base.zones.find(z => z.kind === "entry")!;
+    const wall = { ...entry, id: "wall-test", kind: "wall" as const, name: "Wall" };
+    expect(() => geometryFromVenue({ ...base, zones: [...base.zones, wall] })).toThrow(/Entrance is blocked/);
+  });
+});
