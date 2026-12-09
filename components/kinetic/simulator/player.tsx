@@ -178,6 +178,7 @@ export function SimulationPlayer({ venue, fixture = false, projectId, layoutVers
       capture() {
         if (locked || !projectEngine || !snapshot || snapshot.completed || phase === "failed" || !projectId || !layoutVersion) return null;
         pause();
+        if (phase === "idle") { phase = "paused"; publish(); }
         locked = { id: crypto.randomUUID(), runId, checkpoint: projectEngine.checkpoint() };
         return locked;
       },
@@ -253,7 +254,7 @@ export function SimulationPlayer({ venue, fixture = false, projectId, layoutVers
         <Button variant="outline" disabled={!playing} onClick={() => commands.current?.pause()}><Pause />Pause</Button>
         <Button variant="outline" disabled={!!capture || !available} onClick={() => commands.current?.reset()}><RotateCcw />Reset</Button>
         <div className="flex flex-wrap gap-1" aria-label="Playback speed">{PLAYBACK_SPEEDS.map(value => <Button key={value} size="sm" variant={speed === value ? "secondary" : "ghost"} aria-pressed={speed === value} disabled={!!capture || !available} onClick={() => changeSpeed(value)}>{value}x</Button>)}</div>
-        {!fixture && projectId && layoutVersion && <Button variant="outline" disabled={!!capture || !available || hud.phase === "completed" || hud.phase === "failed"} onClick={() => { const c = commands.current?.capture(); if (c) { setCapture(c); setDecisionMessage(""); } }}>Clone into Scenario Lab</Button>}
+        {!fixture && projectId && layoutVersion && <Button variant="outline" disabled={!!capture || !available || hud.phase === "completed" || hud.phase === "failed"} onClick={() => { const c = commands.current?.capture(); if (c) { setCapture(c); setDecisionMessage(""); requestAnimationFrame(() => document.getElementById("scenario-lab")?.scrollIntoView({block:"start",behavior:"smooth"})); } }}>Clone into Scenario Lab</Button>}
         <span role="status" className="ml-auto text-sm text-slate-400">{hud.phase === "unavailable" ? "Layout needs attention" : hud.phase}</span>
       </div>
       {fixture ? <p className="mt-3 text-xs text-amber-300">Scripted renderer fixture · not a crowd simulation or prediction</p> : <p className="mt-3 text-xs text-slate-400">Live prototype · 300 simulated seconds · up to 350 active agents · entrances and exits use saved rates. Walls, stages, seating, food stalls and washrooms are solid obstacles; queues are logical. Results are not safety-certified or persisted.</p>}
