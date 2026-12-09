@@ -28,16 +28,22 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
-    let engine: PlaybackEngine | null;
+    let engine: PlaybackEngine | null = null;
     let renderer: CanvasRenderer;
-    let clock: FixedStepClock | null;
+    let clock: FixedStepClock | null = null;
+    let initialError = "";
     try {
       renderer = new CanvasRenderer(element, venue);
-      engine = fixture ? createRendererFixture() : createProjectEngine(venue);
-      clock = engine ? new FixedStepClock(engine.fixedStepSeconds) : null;
     } catch {
       setHud({ phase: "failed", frame: null, limited: false, error: "Unable to initialise canvas or engine." });
       return;
+    }
+    try {
+      engine = fixture ? createRendererFixture() : createProjectEngine(venue);
+      clock = engine ? new FixedStepClock(engine.fixedStepSeconds) : null;
+    } catch (cause) {
+      engine = null;
+      initialError = cause instanceof Error ? cause.message : "Unable to initialise simulation engine.";
     }
     let phase: Phase = engine ? "idle" : "unavailable";
     let playbackSpeed: PlaybackSpeed = speedRef.current;
@@ -46,7 +52,7 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
     let drawn: PlaybackSnapshot | null = null;
     let dirty = true;
     let limited = false;
-    let error = "";
+    let error = initialError;
     let lastTick = performance.now();
     let lastHud = -Infinity;
     let raf = 0;
@@ -217,9 +223,9 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
         <Button variant="outline" disabled={!playing} onClick={() => commands.current?.pause()}><Pause />Pause</Button>
         <Button variant="outline" disabled={!available} onClick={() => commands.current?.reset()}><RotateCcw />Reset</Button>
         <div className="flex flex-wrap gap-1" aria-label="Playback speed">{PLAYBACK_SPEEDS.map(value => <Button key={value} size="sm" variant={speed === value ? "secondary" : "ghost"} aria-pressed={speed === value} disabled={!available} onClick={() => changeSpeed(value)}>{value}x</Button>)}</div>
-        <span role="status" className="ml-auto text-sm text-slate-400">{hud.phase === "unavailable" ? "Engine not connected" : hud.phase}</span>
+        <span role="status" className="ml-auto text-sm text-slate-400">{hud.phase === "unavailable" ? "Layout needs attention" : hud.phase}</span>
       </div>
-      {fixture && <p className="mt-3 text-xs text-amber-300">Scripted renderer fixture · not a crowd simulation or prediction</p>}
+      {fixture ? <p className="mt-3 text-xs text-amber-300">Scripted renderer fixture · not a crowd simulation or prediction</p> : <p className="mt-3 text-xs text-slate-400">Live prototype · 300 simulated seconds · up to 350 active agents · entrances and exits use saved rates. Walls, stages, seating, food stalls and washrooms are solid obstacles; queues are logical. Results are not safety-certified or persisted.</p>}
       {hud.limited && <p className="mt-2 text-xs text-amber-300">Device cannot keep up with requested speed; playback is slowing to preserve the fixed timestep.</p>}
       {hud.error && <p role="alert" className="mt-2 text-sm text-red-300">{hud.error}</p>}
     </div>

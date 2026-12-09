@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { useStore } from "zustand";
 import { Save, Undo2, Redo2, Play, Plus, Copy, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { createEditorStore } from "@/lib/kinetic/editor/store";
 import { objectDefaults, type Project, type ZoneKind } from "@/lib/kinetic/venue";
@@ -46,10 +47,10 @@ export function StudioEditor({ project }: { project: Project }) {
         <Button className="bg-cyan-400 text-slate-950 hover:bg-cyan-300" onClick={() => void save()} disabled={status === "saving"}><Save /> Save</Button>
         <Button variant="outline" disabled={!canUndo} onClick={actions.undo}><Undo2 /> Undo</Button>
         <Button variant="outline" disabled={!canRedo} onClick={actions.redo}><Redo2 /> Redo</Button>
-        <Button variant="outline" disabled title="Pedestrian simulation is not implemented"><Play /> Simulate</Button>
+        {status === "saved" ? <Button variant="outline" asChild><Link href={"/simulator/" + project.id}><Play /> Simulate</Link></Button> : <Button variant="outline" disabled title="Save the current layout before opening the simulator"><Play /> Simulate</Button>}
       </div>
       <p role="status" aria-live="polite" className={status === "failed" ? "text-sm text-red-300" : status === "saved" ? "text-sm text-emerald-300" : "text-sm text-amber-300"}>{saveLabels[status]}</p>
-      <p className="w-full text-xs text-slate-400">Autosave on · Simulate unavailable until the engine is implemented</p>
+      <p className="w-full text-xs text-slate-400">Autosave on · Save changes before opening simulation</p>
       {message && <p role="alert" className="w-full text-sm text-red-300">{message}</p>}
     </div>
     <div className="grid min-w-0 gap-4 2xl:grid-cols-[190px_minmax(0,1fr)_250px] xl:grid-cols-[160px_minmax(0,1fr)_220px]">
