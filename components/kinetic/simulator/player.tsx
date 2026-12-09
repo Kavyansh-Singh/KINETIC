@@ -51,7 +51,36 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
     let lastHud = -Infinity;
     let raf = 0;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let previousTelemetry: { time: number; spawned: number; exited: number } | null = null;
+    const occupancyHistory: number[] = [];
     const publish = () => {
+      // Publish measured engine state for the forecast chart; no synthetic values
+      // are injected once a real project engine is running.
+      const measured = snapshot?.metrics;
+      if (measured && typeof window !== "undefined") {
+        const occupancy = measured.activePedestrianCount;
+        occupancyHistory.push(occupancy);
+        if (occupancyHistory.length > 6) occupancyHistory.shift();
+        const elapsed = measured.elapsedSeconds;
+        const deltaMinutes = previousTelemetry ? (elapsed - previousTelemetry.time) / 60 : 0;
+        const inflow = previousTelemetry && deltaMinutes > 0
+          ? Math.max(0, measured.spawnedPedestrianCount - previousTelemetry.spawned) / deltaMinutes : 0;
+        const outflow = previousTelemetry && deltaMinutes > 0
+          ? Math.max(0, measured.exitedPedestrianCount - previousTelemetry.exited) / deltaMinutes : 0;
+        const lag = (minutes: number) => occupancyHistory[Math.max(0, occupancyHistory.length - 1 - minutes)] ?? occupancy;
+        window.dispatchEvent(new CustomEvent("kinetic:telemetry", { detail: {
+          zone_id: "whole-venue",
+          current_occupancy: occupancy,
+          occupancy_lags: [lag(1), lag(3), lag(5)],
+          inflow_per_min: inflow,
+          outflow_per_min: outflow,
+          area_m2: Math.max(1, venue.widthMeters * venue.heightMeters),
+          queue_length: (snapshot?.queues ?? []).reduce((total, queue) => total + queue.peopleCount, 0),
+          average_speed_mps: measured.meanSpeedMetersPerSecond ?? 0,
+          neighbours: []
+        }}));
+        previousTelemetry = { time: elapsed, spawned: measured.spawnedPedestrianCount, exited: measured.exitedPedestrianCount };
+      }
       // The HUD is the only React-facing simulation update: no agent components.
       setHud({ phase, frame: snapshot ? { elapsedSeconds: snapshot.elapsedSeconds, metrics: snapshot.metrics, queues: snapshot.queues, completed: snapshot.completed, heatmapSampleCount: snapshot.heatmap?.sampleCount ?? null } : null, limited, error });
       lastHud = performance.now();
