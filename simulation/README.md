@@ -1,2 +1,4 @@
 # KINETIC pedestrian simulation
 Run `npm install`, `npm test`, `npm start`, then open http://localhost:8000. Compiled JS is included. Reset applies configuration; playback and heatmap are live. Engine has no DOM dependency. Units are metres and seconds. Arrivals count admitted agents, not rejected demand. Gate service is conservative: only the FIFO head moves to the gate and earns service credit while there. Queues are logical, not physically spaced lanes; soft separation does not guarantee pedestrian non-overlap. Heatmap uses current 2m cell counts, not historical exposure. This is an uncalibrated prototype, not a safety-certified crowd model. Browser UI has not been manually tested.
+
+Saved venue integration uses the same Engine with an explicit VenueGeometry. See ../docs/engine-integration.md. The standalone UI retains its original festival map; rebuild dist with npm run build before testing changed source.
