@@ -12,7 +12,8 @@ import type { Venue } from "@/lib/kinetic/venue";
 
 type Phase = "idle" | "playing" | "paused" | "completed" | "unavailable" | "failed";
 interface Commands { play(): void; pause(): void; reset(): void; speed(value: PlaybackSpeed): void; layers(value: RenderOptions): void }
-interface Hud { phase: Phase; frame: PlaybackSnapshot | null; limited: boolean; error: string }
+type HudFrame = Pick<PlaybackSnapshot, "elapsedSeconds" | "metrics" | "queues" | "completed"> & { heatmapSampleCount: number | null };
+interface Hud { phase: Phase; frame: HudFrame | null; limited: boolean; error: string }
 const initialHud: Hud = { phase: "idle", frame: null, limited: false, error: "" };
 
 export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fixture?: boolean }) {
@@ -21,6 +22,8 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
   const [hud, setHud] = useState<Hud>(initialHud);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
   const [layers, setLayers] = useState<RenderOptions>({ trails: false, heatmap: true, paths: false });
+  const speedRef = useRef<PlaybackSpeed>(1);
+  const layersRef = useRef<RenderOptions>({ trails: false, heatmap: true, paths: false });
 
   useEffect(() => {
     const element = canvas.current;
@@ -37,8 +40,8 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
       return;
     }
     let phase: Phase = engine ? "idle" : "unavailable";
-    let playbackSpeed: PlaybackSpeed = 1;
-    let options: RenderOptions = { trails: false, heatmap: true, paths: false };
+    let playbackSpeed: PlaybackSpeed = speedRef.current;
+    let options: RenderOptions = layersRef.current;
     let snapshot: PlaybackSnapshot | null = null;
     let drawn: PlaybackSnapshot | null = null;
     let dirty = true;
@@ -50,7 +53,7 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
     let timer: ReturnType<typeof setInterval> | null = null;
     const publish = () => {
       // The HUD is the only React-facing simulation update: no agent components.
-      setHud({ phase, frame: snapshot, limited, error });
+      setHud({ phase, frame: snapshot ? { elapsedSeconds: snapshot.elapsedSeconds, metrics: snapshot.metrics, queues: snapshot.queues, completed: snapshot.completed, heatmapSampleCount: snapshot.heatmap?.sampleCount ?? null } : null, limited, error });
       lastHud = performance.now();
     };
     const stopTimer = () => { if (timer !== null) clearInterval(timer); timer = null; };
@@ -161,16 +164,17 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
   const queues = hud.frame?.queues;
   const available = hud.phase !== "unavailable" && hud.frame !== null;
   const playing = hud.phase === "playing";
-  const changeSpeed = (value: PlaybackSpeed) => { setSpeed(value); commands.current?.speed(value); };
+  const changeSpeed = (value: PlaybackSpeed) => { speedRef.current = value; setSpeed(value); commands.current?.speed(value); };
   const toggle = (key: keyof RenderOptions) => {
-    const next = { ...layers, [key]: !layers[key] };
+    const next = { ...layersRef.current, [key]: !layersRef.current[key] };
+    layersRef.current = next;
     setLayers(next);
     commands.current?.layers(next);
   };
   const stats = [
     { label: "Active pedestrians", value: metrics?.activePedestrianCount ?? "—" },
     { label: "Elapsed simulation", value: hud.frame ? hud.frame.elapsedSeconds.toFixed(1) + " s" : "—" },
-    { label: "Exit throughput", value: metrics?.exitThroughputPeoplePerSecond == null ? "—" : metrics.exitThroughputPeoplePerSecond.toFixed(2) + " /s" },
+    { label: "Mean exit throughput", value: metrics?.exitThroughputPeoplePerSecond == null ? "—" : metrics.exitThroughputPeoplePerSecond.toFixed(2) + " /s" },
     { label: "People in queues", value: queues ? queues.reduce((n, q) => n + q.peopleCount, 0) : "—" },
   ];
   return <section className="space-y-4" aria-label="Simulation playback">
@@ -192,9 +196,10 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Simulation canvas</h2><div className="flex flex-wrap gap-3 text-xs text-slate-300">{(["trails", "heatmap", "paths"] as const).map(key => <label key={key} className="flex items-center gap-1.5"><input type="checkbox" checked={layers[key]} onChange={() => toggle(key)} />{key === "paths" ? "Navigation paths" : key === "heatmap" ? "Density heatmap" : "Trails"}</label>)}</div></div>
         <canvas ref={canvas} role="img" aria-label="Venue and pedestrian simulation visualization" className="block h-[360px] w-full rounded-lg bg-[#080d16] sm:h-[500px]" />
         <p className="mt-2 text-xs text-slate-400">{venue.widthMeters} × {venue.heightMeters} m · Cyan dots: active agents. Heatmap: sampled mean density (people/m²), 0–4+ visual scale, not safety thresholds.</p>
+        {layers.heatmap && <div className="mt-2 flex max-w-64 items-center gap-2 text-[11px] text-slate-400"><span>0</span><div aria-hidden="true" className="h-2 flex-1 rounded bg-gradient-to-r from-sky-500 via-lime-400 to-red-500" /><span>4+ people/m²</span></div>}
         <p className="mt-1 text-xs text-slate-500">Trails limited to 2,000 agents; optional paths to 200 agents. All active pedestrians are drawn.</p>
       </div>
-      <aside className="rounded-xl border border-slate-800 bg-[#0c1420] p-4"><h2 className="font-semibold">Queue lengths</h2><p className="mt-1 text-xs text-slate-400">From engine queue metrics</p>{queues == null ? <p className="mt-4 text-sm text-slate-400">Queue data unavailable.</p> : queues.length === 0 ? <p className="mt-4 text-sm text-slate-400">No queues reported.</p> : <div className="mt-3 divide-y divide-slate-800">{queues.map(q => <div key={q.objectId} className="flex justify-between gap-2 py-3 text-sm"><span>{venue.zones.find(z => z.id === q.objectId)?.name ?? q.objectId}</span><span className="tabular-nums text-cyan-300">{q.peopleCount}</span></div>)}</div>}{hud.frame && <p className="mt-4 text-xs text-slate-400">{hud.frame.heatmap ? "Density samples: " + hud.frame.heatmap.sampleCount : "Density samples unavailable"}</p>}</aside>
+      <aside className="rounded-xl border border-slate-800 bg-[#0c1420] p-4"><h2 className="font-semibold">Queue lengths</h2><p className="mt-1 text-xs text-slate-400">From engine queue metrics</p>{queues == null ? <p className="mt-4 text-sm text-slate-400">Queue data unavailable.</p> : queues.length === 0 ? <p className="mt-4 text-sm text-slate-400">No queues reported.</p> : <div className="mt-3 divide-y divide-slate-800">{queues.map(q => <div key={q.objectId} className="flex justify-between gap-2 py-3 text-sm"><span>{venue.zones.find(z => z.id === q.objectId)?.name ?? q.objectId}</span><span className="tabular-nums text-cyan-300">{q.peopleCount}</span></div>)}</div>}{hud.frame && <p className="mt-4 text-xs text-slate-400">{hud.frame.heatmapSampleCount !== null ? "Density samples: " + hud.frame.heatmapSampleCount : "Density samples unavailable"}</p>}</aside>
     </div>
   </section>;
 }
