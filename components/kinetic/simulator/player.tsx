@@ -9,6 +9,7 @@ import { PLAYBACK_SPEEDS, type PlaybackEngine, type PlaybackSnapshot, type Playb
 import { createRendererFixture } from "@/lib/kinetic/simulation/renderer-fixture";
 import { createProjectEngine } from "@/lib/kinetic/simulation/engine-connection";
 import type { Venue } from "@/lib/kinetic/venue";
+import { Forecast, type ForecastTelemetry } from "@/components/kinetic/forecast";
 
 type Phase = "idle" | "playing" | "paused" | "completed" | "unavailable" | "failed";
 interface Commands { play(): void; pause(): void; reset(): void; speed(value: PlaybackSpeed): void; layers(value: RenderOptions): void }
@@ -16,10 +17,11 @@ type HudFrame = Pick<PlaybackSnapshot, "elapsedSeconds" | "metrics" | "queues" |
 interface Hud { phase: Phase; frame: HudFrame | null; limited: boolean; error: string }
 const initialHud: Hud = { phase: "idle", frame: null, limited: false, error: "" };
 
-export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fixture?: boolean }) {
+export function SimulationPlayer({ venue, fixture = false, projectId }: { venue: Venue; fixture?: boolean; projectId?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const commands = useRef<Commands | null>(null);
   const [hud, setHud] = useState<Hud>(initialHud);
+  const [telemetry, setTelemetry] = useState<ForecastTelemetry | null>(null);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
   const [layers, setLayers] = useState<RenderOptions>({ trails: false, heatmap: true, paths: false });
   const speedRef = useRef<PlaybackSpeed>(1);
@@ -57,39 +59,39 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
     let lastHud = -Infinity;
     let raf = 0;
     let timer: ReturnType<typeof setInterval> | null = null;
-    let previousTelemetry: { time: number; spawned: number; exited: number } | null = null;
-    const occupancyHistory: { time: number; occupancy: number }[] = [];
+    let runId = crypto.randomUUID();
+    const history: { time: number; occupancy: number; spawned: number; exited: number }[] = [];
+    setTelemetry(null);
     const publish = () => {
-      // Publish measured engine state for the forecast chart; no synthetic values
-      // are injected once a real project engine is running.
       const measured = snapshot?.metrics;
-      if (measured && typeof window !== "undefined") {
-        const occupancy = measured.activePedestrianCount;
+      // Keep fixtures separate from real forecasts. Rates use a rolling simulated minute.
+      if (!fixture && measured) {
         const elapsed = measured.elapsedSeconds;
-        occupancyHistory.push({ time: elapsed, occupancy });
-        while (occupancyHistory.length && elapsed - occupancyHistory[0].time > 360) occupancyHistory.shift();
-        const deltaMinutes = previousTelemetry ? (elapsed - previousTelemetry.time) / 60 : 0;
-        const inflow = previousTelemetry && deltaMinutes > 0
-          ? Math.max(0, measured.spawnedPedestrianCount - previousTelemetry.spawned) / deltaMinutes : 0;
-        const outflow = previousTelemetry && deltaMinutes > 0
-          ? Math.max(0, measured.exitedPedestrianCount - previousTelemetry.exited) / deltaMinutes : 0;
-        const lag = (minutes: number) => {
-          const targetTime = elapsed - minutes * 60;
-          const sample = [...occupancyHistory].reverse().find(item => item.time <= targetTime);
-          return sample?.occupancy ?? occupancy;
+        const current = { time: elapsed, occupancy: measured.activePedestrianCount, spawned: measured.spawnedPedestrianCount, exited: measured.exitedPedestrianCount };
+        if (!history.length || elapsed > history[history.length - 1].time) history.push(current);
+        while (history.length > 1 && elapsed - history[1].time > 360) history.shift();
+        const at = (secondsAgo: number) => {
+          const t = elapsed - secondsAgo;
+          for (let i = history.length - 1; i >= 0; i--) if (history[i].time <= t) return history[i];
+          return history[0] ?? current;
         };
-        window.dispatchEvent(new CustomEvent("kinetic:telemetry", { detail: {
-          zone_id: "whole-venue",
-          current_occupancy: occupancy,
-          occupancy_lags: [lag(1), lag(3), lag(5)],
-          inflow_per_min: inflow,
-          outflow_per_min: outflow,
-          area_m2: Math.max(1, venue.widthMeters * venue.heightMeters),
-          queue_length: (snapshot?.queues ?? []).reduce((total, queue) => total + queue.peopleCount, 0),
-          average_speed_mps: measured.meanSpeedMetersPerSecond ?? 0,
-          neighbours: []
-        }}));
-        previousTelemetry = { time: elapsed, spawned: measured.spawnedPedestrianCount, exited: measured.exitedPedestrianCount };
+        const base = at(60);
+        const minutes = (elapsed - base.time) / 60;
+        if (elapsed > 0) {
+          const detail: ForecastTelemetry = {
+            run_id: runId, zone_id: projectId ?? "whole-venue",
+            current_occupancy: current.occupancy,
+            occupancy_lags: [at(60).occupancy, at(180).occupancy, at(300).occupancy],
+            inflow_per_min: minutes > 0 ? Math.max(0, current.spawned - base.spawned) / minutes : 0,
+            outflow_per_min: minutes > 0 ? Math.max(0, current.exited - base.exited) / minutes : 0,
+            area_m2: Math.max(1, venue.widthMeters * venue.heightMeters),
+            queue_length: (snapshot?.queues ?? []).reduce((total, queue) => total + queue.peopleCount, 0),
+            average_speed_mps: measured.meanSpeedMetersPerSecond ?? 0,
+            neighbours: [],
+          };
+          setTelemetry(detail);
+          window.dispatchEvent(new CustomEvent("kinetic:telemetry", { detail }));
+        }
       }
       // The HUD is the only React-facing simulation update: no agent components.
       setHud({ phase, frame: snapshot ? { elapsedSeconds: snapshot.elapsedSeconds, metrics: snapshot.metrics, queues: snapshot.queues, completed: snapshot.completed, heatmapSampleCount: snapshot.heatmap?.sampleCount ?? null } : null, limited, error });
@@ -145,6 +147,7 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
         clock?.clear();
         try {
           engine.reset();
+          runId = crypto.randomUUID(); history.length = 0; setTelemetry(null);
           snapshot = engine.readSnapshot();
           renderer.clearHistory();
           dirty = true;
@@ -197,7 +200,7 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [venue, fixture]);
+  }, [venue, fixture, projectId]);
 
   const metrics = hud.frame?.metrics;
   const queues = hud.frame?.queues;
@@ -240,5 +243,6 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
       </div>
       <aside className="rounded-xl border border-slate-800 bg-[#0c1420] p-4"><h2 className="font-semibold">Queue lengths</h2><p className="mt-1 text-xs text-slate-400">From engine queue metrics</p>{queues == null ? <p className="mt-4 text-sm text-slate-400">Queue data unavailable.</p> : queues.length === 0 ? <p className="mt-4 text-sm text-slate-400">No queues reported.</p> : <div className="mt-3 divide-y divide-slate-800">{queues.map(q => <div key={q.objectId} className="flex justify-between gap-2 py-3 text-sm"><span>{venue.zones.find(z => z.id === q.objectId)?.name ?? q.objectId}</span><span className="tabular-nums text-cyan-300">{q.peopleCount}</span></div>)}</div>}{hud.frame && <p className="mt-4 text-xs text-slate-400">{hud.frame.heatmapSampleCount !== null ? "Density samples: " + hud.frame.heatmapSampleCount : "Density samples unavailable"}</p>}</aside>
     </div>
+    {!fixture && <Forecast telemetry={telemetry} elapsedSeconds={hud.frame?.elapsedSeconds} />}
   </section>;
 }

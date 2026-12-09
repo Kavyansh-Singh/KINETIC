@@ -24,3 +24,30 @@ POST `/predict` with current occupancy, three lagged occupancies ordered [t-1,t-
 ```
 
 Set `NEXT_PUBLIC_FORECAST_API_URL=http://localhost:8000` in the Next.js environment. Configure `CORS_ORIGINS` for deployed frontend origins. Do not expose the service publicly without authentication/rate limiting.
+
+## Use the trained model with a saved venue
+
+Run the forecast service and Next.js in separate terminals. On macOS, use
+Python 3.11 or 3.12 for the pinned scientific dependencies. If the ML teammate
+already trained the three models, copy their trusted model_1m.joblib,
+model_3m.joblib, and model_5m.joblib files to services/forecast/models/ (or
+configure MODEL_DIR). Artifacts are gitignored, so git pull alone does not
+install trained weights. Only load trusted joblib files.
+
+Check http://localhost:8000/health. available_horizons should be [1,3,5].
+If no trained artifacts exist, the demo generator/training steps above create
+a model trained on synthetic telemetry, not real-world crowd observations.
+Use the teammate's actual training export when available.
+
+Set NEXT_PUBLIC_FORECAST_API_URL=http://localhost:8000 in .env.local at
+the repository root, restart Next.js, open a saved venue and press Play.
+The live forecast appears below that venue's simulation canvas. The chart
+uses whole-venue simulated telemetry (rolling one-minute flow rates, 1/3/5
+minute occupancy lags, area, queues, speed). During warm-up missing lag
+history uses the initial observation. Neighbour features are zero because
+zone-level integration is pending. The model was designed for zone samples;
+whole-venue forecasts may be out of the training distribution. The model
+does not steer pedestrians. Forecasts are exploratory, not safety guidance.
+A missing service/artifact is clearly labeled as mathematical baseline,
+never as trained ML. Requests are serialized and coalesced; reset clears
+old results. The dashboard demo is separate from live venue forecasts.

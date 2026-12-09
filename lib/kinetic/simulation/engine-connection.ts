@@ -9,12 +9,26 @@ const SOLID = new Set(["wall", "stage", "food-stall", "washroom", "seating"]);
 const MAX_CROWD = 350;
 
 export function geometryFromVenue(venue: Venue): VenueGeometry {
-  const gate = (z: Venue["zones"][number], rate: number) => ({
-    id: z.id, point: { x: z.position.x + z.widthMeters / 2, y: z.position.y + z.heightMeters / 2 }, rate: rate / 60,
-  });
+  const obstacles = venue.zones.filter(z => SOLID.has(z.kind)).map(z => ({ x: z.position.x, y: z.position.y, w: z.widthMeters, h: z.heightMeters }));
+  const gate = (z: Venue["zones"][number], rate: number) => {
+    const centre = { x: z.position.x + z.widthMeters / 2, y: z.position.y + z.heightMeters / 2 };
+    const clear = (p: { x: number; y: number }) => p.x >= R && p.x <= venue.widthMeters - R && p.y >= R && p.y <= venue.heightMeters - R &&
+      !obstacles.some(o => p.x >= o.x - R && p.x <= o.x + o.w + R && p.y >= o.y - R && p.y <= o.y + o.h + R);
+    // Prefer the centre; if partially overlapped, choose a clear point inside
+    // the same gate rectangle. Never remove obstacles or teleport across walls.
+    let point = centre;
+    if (!clear(centre)) {
+      const candidates = Array.from({ length: 81 }, (_, i) => ({
+        x: z.position.x + ((i % 9 + .5) / 9) * z.widthMeters,
+        y: z.position.y + ((Math.floor(i / 9) + .5) / 9) * z.heightMeters,
+      })).filter(clear).sort((a,b) => Math.hypot(a.x-centre.x,a.y-centre.y)-Math.hypot(b.x-centre.x,b.y-centre.y));
+      if (!candidates.length) throw Error(`${z.name} is blocked by a solid obstacle or venue edge. Move or resize this gate in Studio.`);
+      point = candidates[0];
+    }
+    return { id: z.id, name: z.name, point, rate: rate / 60 };
+  };
   return {
-    width: venue.widthMeters, height: venue.heightMeters,
-    obstacles: venue.zones.filter(z => SOLID.has(z.kind)).map(z => ({ x: z.position.x, y: z.position.y, w: z.widthMeters, h: z.heightMeters })),
+    width: venue.widthMeters, height: venue.heightMeters, obstacles,
     entrances: venue.zones.filter(z => z.kind === "entry").map(z => gate(z, z.arrivalRatePerMinute)),
     exits: venue.zones.filter(z => z.kind === "exit").map(z => gate(z, z.serviceRatePerMinute)),
   };
