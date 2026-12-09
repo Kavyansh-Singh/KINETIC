@@ -5,8 +5,8 @@ server route loads the user's project from Supabase. The editor uses an isolated
 Zustand store and a React Konva canvas loaded with SSR disabled.
 
 ## Model and interactions
-- The existing projects.venue JSON is canonical; old zone records acquire defaults
-  on parse. Existing connections are preserved except when an endpoint is deleted.
+- The existing venues.layout_json is canonical for the editor; old JSON zone records acquire defaults
+  on parse. Existing JSON connections are preserved except when an endpoint is deleted. Relational zones/connections are not synchronized yet; see docs/database-integration.md.
 - Coordinates are metres, top-left origin, +x right and +y down. Width/height are
   world-aligned footprint dimensions; quarter turns swap axes. Rendering alone
   converts world units to pixels. Snapping is 0.5 m; containment takes priority

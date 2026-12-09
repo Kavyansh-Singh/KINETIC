@@ -24,8 +24,8 @@ export async function createProject(form: FormData) {
   const name = checkedName(form);
   const template = z.enum(["blank", "festival"]).safeParse(form.get("template"));
   if (!template.success) fail();
-  const { data, error } = await supabase.from("projects").insert({
-    owner_id: user.id, name, venue: createVenue(template.data!),
+  const { data, error } = await supabase.from("venues").insert({
+    created_by: user.id, name, layout_json: createVenue(template.data!),
   }).select("id").single();
   if (error || !data) fail();
   revalidatePath("/dashboard");
@@ -35,7 +35,7 @@ export async function createProject(form: FormData) {
 export async function renameProject(form: FormData) {
   const { supabase, user } = await requireUser();
   const id = checkedId(form);
-  const { data, error } = await supabase.from("projects").update({ name: checkedName(form) }).eq("owner_id", user.id).eq("id", id).select("id").maybeSingle();
+  const { data, error } = await supabase.from("venues").update({ name: checkedName(form), updated_at: new Date().toISOString() }).eq("created_by", user.id).eq("id", id).select("id").maybeSingle();
   if (error || !data) fail();
   revalidatePath("/dashboard");
   revalidatePath("/studio/" + id);
@@ -45,12 +45,12 @@ export async function renameProject(form: FormData) {
 export async function duplicateProject(form: FormData) {
   const { supabase, user } = await requireUser();
   const id = checkedId(form);
-  const { data, error } = await supabase.from("projects").select("name,venue").eq("owner_id", user.id).eq("id", id).maybeSingle();
+  const { data, error } = await supabase.from("venues").select("name,layout_json,venue_type,description").eq("created_by", user.id).eq("id", id).maybeSingle();
   if (error || !data) fail();
-  const venue = venueSchema.safeParse(data!.venue);
+  const venue = venueSchema.safeParse(data!.layout_json);
   if (!venue.success) fail();
-  const copy = await supabase.from("projects").insert({
-    owner_id: user.id, name: String(data!.name).slice(0, 73) + " (copy)", venue: venue.data!,
+  const copy = await supabase.from("venues").insert({
+    created_by: user.id, name: String(data!.name).slice(0, 73) + " (copy)", layout_json: venue.data!, venue_type: data!.venue_type, description: data!.description,
   }).select("id").single();
   if (copy.error || !copy.data) fail();
   revalidatePath("/dashboard");
@@ -61,7 +61,7 @@ export async function deleteProject(form: FormData) {
   const { supabase, user } = await requireUser();
   if (form.get("confirm") !== "yes") fail();
   const id = checkedId(form);
-  const { data, error } = await supabase.from("projects").delete().eq("owner_id", user.id).eq("id", id).select("id").maybeSingle();
+  const { data, error } = await supabase.from("venues").delete().eq("created_by", user.id).eq("id", id).select("id").maybeSingle();
   if (error || !data) fail();
   revalidatePath("/dashboard");
   revalidatePath("/studio/" + id);
