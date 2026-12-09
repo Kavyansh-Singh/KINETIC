@@ -29,8 +29,7 @@ atomic synchronization strategy with the database developer. Do not blindly
 delete/reinsert relational zones: foreign keys can cascade into historic
 telemetry, predictions and alerts. For now, use new editor-created venues
 for UI testing; don't edit teammates' normalized layouts until agreed.
-The standalone pedestrian engine is not connected to the frontend player.
-No synthetic telemetry or prediction rows are written.
+The deterministic pedestrian engine is connected to saved-venue playback; see docs/engine-integration.md. No database simulation, telemetry or prediction rows are written.
 
 ## Read-only checks in Supabase SQL Editor
 Check table grants, RLS enablement, and timestamp triggers (policies alone
