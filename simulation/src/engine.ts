@@ -13,18 +13,102 @@ export function segment(a:Point,b:Point){ // conservative swept disk against exp
 }
 const cell=(p:Point)=>Math.floor(p.y)*W+Math.floor(p.x), point=(i:number)=>({x:i%W+.5,y:Math.floor(i/W)+.5});
 export function astar(a:Point,b:Point):Point[]{const start=cell(a),end=cell(b),open=new Set([start]),g=new Map([[start,0]]),parent=new Map<number,number>();while(open.size){let cur=-1,best=Infinity;for(const i of open){const f=g.get(i)!+dist(point(i),point(end));if(f<best){best=f;cur=i;}}if(cur===end){const path=[b];while(cur!==start){path.push(point(cur));cur=parent.get(cur)!;}return path.reverse();}open.delete(cur);const p=point(cur);for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const q={x:p.x+dx,y:p.y+dy};if(!segment(p,q))continue;const n=cell(q),cost=g.get(cur)!+1;if(cost<(g.get(n)??Infinity)){g.set(n,cost);parent.set(n,cur);open.add(n);}}}throw Error('No route');}
+
+/** Optional saved-venue geometry. The original standalone festival remains the default. */
+export type Gate = { id: string; point: Point; rate: number };
+export type VenueGeometry = { width: number; height: number; obstacles: Rect[]; entrances: Gate[]; exits: Gate[] };
+
+function inside(p:Point, g:VenueGeometry) {
+ return p.x>=R && p.x<=g.width-R && p.y>=R && p.y<=g.height-R &&
+  !g.obstacles.some(o=>Math.hypot(Math.max(o.x-p.x,0,p.x-o.x-o.w),Math.max(o.y-p.y,0,p.y-o.y-o.h))<R);
+}
+function clearSegment(a:Point,b:Point,g:VenueGeometry) {
+ if(!inside(a,g)||!inside(b,g))return false;
+ return !g.obstacles.some(o=>{
+  let lo=0,hi=1;
+  for(const [s,d,min,max] of [[a.x,b.x-a.x,o.x-R,o.x+o.w+R],[a.y,b.y-a.y,o.y-R,o.y+o.h+R]]){
+   if(d===0){if(s<min||s>max)return false;}
+   else{const t=(min-s)/d,u=(max-s)/d;lo=Math.max(lo,Math.min(t,u));hi=Math.min(hi,Math.max(t,u));if(lo>hi)return false;}
+  }return true;
+ });
+}
+/** Bounded, cached four-neighbour grid; exact endpoint segments are checked. */
+class VenueRoutes {
+ private size:number; private cols:number; private rows:number;
+ private points:Point[]; private free:boolean[]; private edges=new Map<number,number[]>();
+ constructor(private g:VenueGeometry){
+  this.size=Math.max(.5,Math.sqrt(g.width*g.height/16000),g.width/200,g.height/200);
+  this.cols=Math.ceil(g.width/this.size);this.rows=Math.ceil(g.height/this.size);
+  this.points=Array.from({length:this.cols*this.rows},(_,i)=>({x:Math.min(g.width-R,(i%this.cols+.5)*this.size),y:Math.min(g.height-R,(Math.floor(i/this.cols)+.5)*this.size)}));
+  this.free=this.points.map(p=>inside(p,g));
+ }
+ private near(p:Point){
+  const x=Math.floor(p.x/this.size),y=Math.floor(p.y/this.size),result:number[]=[];
+  for(let j=Math.max(0,y-2);j<=Math.min(this.rows-1,y+2);j++)for(let i=Math.max(0,x-2);i<=Math.min(this.cols-1,x+2);i++){
+   const n=j*this.cols+i;if(this.free[n]&&clearSegment(p,this.points[n],this.g))result.push(n);
+  }
+  return result.sort((a,b)=>dist(p,this.points[a])-dist(p,this.points[b]));
+ }
+ private neighbors(n:number){
+  const cached=this.edges.get(n);if(cached)return cached;
+  const x=n%this.cols,y=Math.floor(n/this.cols),result:number[]=[];
+  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   const i=x+dx,j=y+dy;if(i<0||j<0||i>=this.cols||j>=this.rows)continue;
+   const k=j*this.cols+i;if(this.free[k]&&clearSegment(this.points[n],this.points[k],this.g))result.push(k);
+  }
+  this.edges.set(n,result);return result;
+ }
+ route(a:Point,b:Point):Point[]|null{
+  if(clearSegment(a,b,this.g))return [b];
+  const starts=this.near(a),ends=new Set(this.near(b));if(!starts.length||!ends.size)return null;
+  const queue=[...starts],parent=new Map<number,number>();for(const i of starts)parent.set(i,-1);
+  for(let i=0;i<queue.length;i++){
+   const n=queue[i];if(ends.has(n)){
+    const path=[b];let cur=n;while(cur!==-1){path.push(this.points[cur]);cur=parent.get(cur)!;}
+    return path.reverse();
+   }
+   for(const k of this.neighbors(n))if(!parent.has(k)){parent.set(k,n);queue.push(k);}
+  }return null;
+ }
+}
+
 export type Config={seed:number,arrivalRate:number,maxCrowd:number,gateRates:[number,number],speed:number};
 export const defaults:Config={seed:42,arrivalRate:5,maxCrowd:350,gateRates:[1,1],speed:1.4};
-export type Agent={id:number,p:Point,path:Point[],gate:number,speed:number,actual:number,queued:boolean};
+export type Agent={id:number,p:Point,path:Point[],gate:number,speed:number,actual:number,queued:boolean,spawnTick?:number};
 export class Engine{
  agents:Agent[]=[]; queues:number[][]=[[],[]]; arrivals=0; departures=0; gateDepartures=[0,0]; tick=0; private rng:number;private demand=0;private credit=[0,0];private routes=new Map<string,Point[]>();
- constructor(public config:Config={...defaults,gateRates:[...defaults.gateRates]}){this.rng=config.seed>>>0;}
+ private entryDemand:number[]=[]; private venueRoutes: {gate:number,path:Point[]}[][]=[];
+ constructor(public config:Config={...defaults,gateRates:[...defaults.gateRates]}, public readonly geometry?:VenueGeometry){
+  this.rng=config.seed>>>0;
+  if(geometry){
+   const {width,height,entrances,exits,obstacles}=geometry;
+   if(!Number.isFinite(width)||!Number.isFinite(height)||width<=2*R||height<=2*R||width>1000||height>1000)throw Error("Venue dimensions must be between 0.48 and 1000 metres.");
+   if(!entrances.length||!exits.length)throw Error("Add at least one entrance and one exit in Venue Studio.");
+   if(entrances.length>16||exits.length>16||obstacles.length>200)throw Error("Prototype limit: 16 entrances, 16 exits and 200 obstacles.");
+   if(!entrances.some(g=>g.rate>0))throw Error("Set a positive arrival rate on an entrance in Venue Studio.");
+   if(![...entrances,...exits].every(g=>Number.isFinite(g.rate)&&g.rate>=0&&g.rate<=100&&inside(g.point,geometry)))throw Error("Gate centres must be clear of obstacles and inside the venue; rate limit is 6000 people/min.");
+   this.queues=exits.map(()=>[]);this.credit=exits.map(()=>0);this.gateDepartures=exits.map(()=>0);
+   this.entryDemand=entrances.map(()=>0);
+   const planner=new VenueRoutes(geometry);
+   this.venueRoutes=entrances.map(entry=>entry.rate===0?[]:exits.flatMap((exit,gate)=>{
+    const path=planner.route(entry.point,exit.point);return path?[{gate,path}]:[];
+   }));
+   if(this.venueRoutes.some((routes,i)=>entrances[i].rate>0&&!routes.length))throw Error("An active entrance has no navigable route to any exit. Check walls and gate placement.");
+  }
+ }
+ private canMove(a:Point,b:Point){return this.geometry?clearSegment(a,b,this.geometry):segment(a,b);}
+ private spawnAt(index:number){
+  const g=this.geometry!,p={...g.entrances[index].point},routes=this.venueRoutes[index];
+  if(!routes.length||this.agents.some(a=>dist(a.p,p)<R*2))return false;
+  const {gate,path}=routes[Math.floor(this.random()*routes.length)];
+  this.agents.push({id:++this.arrivals,p,path:[...path],gate,speed:this.config.speed*(.8+.4*this.random()),actual:0,queued:false,spawnTick:this.tick});return true;
+ }
  random(){this.rng=(Math.imul(1664525,this.rng)+1013904223)>>>0;return this.rng/4294967296;}
  spawn(){const p={x:1.5,y:2.5+Math.floor(this.random()*35)};if(this.agents.some(a=>dist(a.p,p)<R*2))return false;const gate=this.random()<.5?0:1;const via={x:18.5,y:this.random()<.5?6.5:25.5};const target={x:56.5,y:gates[gate].y};const key=`${p.y}/${via.y}/${gate}`;let path=this.routes.get(key);if(!path){path=[...astar(p,via),...astar(via,target)];this.routes.set(key,path);}this.agents.push({id:++this.arrivals,p,path:[...path],gate,speed:this.config.speed*(.8+.4*this.random()),actual:0,queued:false});return true;}
- step(){this.tick++;this.demand+=Math.max(0,this.config.arrivalRate)*DT;while(this.demand>=1){this.demand--;if(this.agents.length<this.config.maxCrowd)this.spawn();}
+ step(){this.tick++;if(this.geometry){for(let i=0;i<this.geometry.entrances.length;i++){this.entryDemand[i]+=this.geometry.entrances[i].rate*DT;while(this.entryDemand[i]+1e-9>=1){this.entryDemand[i]=Math.max(0,this.entryDemand[i]-1);if(this.agents.length<this.config.maxCrowd)this.spawnAt(i);}}}else{this.demand+=Math.max(0,this.config.arrivalRate)*DT;while(this.demand>=1){this.demand--;if(this.agents.length<this.config.maxCrowd)this.spawn();}}
  const bins=new Map<string,Agent[]>();const key=(x:number,y:number)=>`${x},${y}`;for(const a of this.agents){const k=key(Math.floor(a.p.x),Math.floor(a.p.y));const b=bins.get(k)??[];b.push(a);bins.set(k,b);}
- for(const a of this.agents){a.actual=0;if(a.queued)continue;while(a.path.length&&dist(a.p,a.path[0])<.12)a.path.shift();if(!a.path.length){a.queued=true;this.queues[a.gate].push(a.id);continue;}const t=a.path[0],d=dist(a.p,t);let vx=(t.x-a.p.x)/d,vy=(t.y-a.p.y)/d;for(let x=Math.floor(a.p.x)-1;x<=Math.floor(a.p.x)+1;x++)for(let y=Math.floor(a.p.y)-1;y<=Math.floor(a.p.y)+1;y++)for(const b of bins.get(key(x,y))??[]){if(a===b)continue;const r=dist(a.p,b.p);if(r>0&&r<.8){const f=(.8-r)*1.2/r;vx+=(a.p.x-b.p.x)*f;vy+=(a.p.y-b.p.y)*f;}}const scale=Math.min(a.speed*DT,d)/Math.max(1,Math.hypot(vx,vy));let q={x:a.p.x+vx*scale,y:a.p.y+vy*scale};if(!segment(a.p,q))q={x:a.p.x+(t.x-a.p.x)/d*Math.min(d,a.speed*DT),y:a.p.y+(t.y-a.p.y)/d*Math.min(d,a.speed*DT)};if(segment(a.p,q)){a.actual=dist(a.p,q)/DT;a.p=q;}}
+ for(const a of this.agents){a.actual=0;if(a.queued)continue;while(a.path.length&&dist(a.p,a.path[0])<(this.geometry?.width ? .03 : .12))a.path.shift();if(!a.path.length){a.queued=true;this.queues[a.gate].push(a.id);continue;}const t=a.path[0],d=dist(a.p,t);let vx=(t.x-a.p.x)/d,vy=(t.y-a.p.y)/d;for(let x=Math.floor(a.p.x)-1;x<=Math.floor(a.p.x)+1;x++)for(let y=Math.floor(a.p.y)-1;y<=Math.floor(a.p.y)+1;y++)for(const b of bins.get(key(x,y))??[]){if(a===b)continue;const r=dist(a.p,b.p);if(r>0&&r<.8){const f=(.8-r)*1.2/r;vx+=(a.p.x-b.p.x)*f;vy+=(a.p.y-b.p.y)*f;}}const scale=Math.min(a.speed*DT,d)/Math.max(1,Math.hypot(vx,vy));let q={x:a.p.x+vx*scale,y:a.p.y+vy*scale};if(!this.canMove(a.p,q))q={x:a.p.x+(t.x-a.p.x)/d*Math.min(d,a.speed*DT),y:a.p.y+(t.y-a.p.y)/d*Math.min(d,a.speed*DT)};if(this.canMove(a.p,q)){a.actual=dist(a.p,q)/DT;a.p=q;}}
  // FIFO service: only the head can approach the physical gate; no stored idle capacity.
- const exited=new Set<number>();for(let i=0;i<2;i++){const queue=this.queues[i];if(!queue.length){this.credit[i]=0;continue;}const head=this.agents.find(a=>a.id===queue[0])!;const d=dist(head.p,gates[i]);if(d>.03){const s=Math.min(d,head.speed*DT);const q={x:head.p.x+(gates[i].x-head.p.x)*s/d,y:head.p.y+(gates[i].y-head.p.y)*s/d};if(segment(head.p,q)){head.p=q;head.actual=s/DT;}}else{this.credit[i]+=Math.max(0,this.config.gateRates[i])*DT;if(this.credit[i]+1e-9>=1){this.credit[i]-=1;exited.add(queue.shift()!);this.departures++;this.gateDepartures[i]++;}}}this.agents=this.agents.filter(a=>!exited.has(a.id));}
- metrics(){return {time:this.tick*DT,arrivals:this.arrivals,departures:this.departures,occupancy:this.agents.length,queues:this.queues.map(q=>q.length),gateDepartures:[...this.gateDepartures],averageSpeed:this.agents.reduce((s,a)=>s+a.actual,0)/Math.max(1,this.agents.length),zones:zones.map(z=>{const occupancy=this.agents.filter(a=>a.p.x>=z.x&&a.p.x<z.x+z.w).length;const area=z.w*z.h-obstacles.reduce((s,o)=>s+Math.max(0,Math.min(z.x+z.w,o.x+o.w)-Math.max(z.x,o.x))*o.h,0);return {name:z.name,occupancy,density:occupancy/area};})};}
+ const exited=new Set<number>();for(let i=0;i<this.queues.length;i++){const gate=this.geometry?.exits[i].point??gates[i];const queue=this.queues[i];if(!queue.length){this.credit[i]=0;continue;}const head=this.agents.find(a=>a.id===queue[0])!;const d=dist(head.p,gate);if(d>.03){const s=Math.min(d,head.speed*DT);const q={x:head.p.x+(gate.x-head.p.x)*s/d,y:head.p.y+(gate.y-head.p.y)*s/d};if(this.canMove(head.p,q)){head.p=q;head.actual=s/DT;}}else{this.credit[i]+=Math.max(0,this.geometry?.exits[i].rate??this.config.gateRates[i])*DT;if(this.credit[i]+1e-9>=1){this.credit[i]-=1;exited.add(queue.shift()!);this.departures++;this.gateDepartures[i]++;}}}this.agents=this.agents.filter(a=>!exited.has(a.id));}
+ metrics(){return {time:this.tick*DT,arrivals:this.arrivals,departures:this.departures,occupancy:this.agents.length,queues:this.queues.map(q=>q.length),gateDepartures:[...this.gateDepartures],averageSpeed:this.agents.reduce((s,a)=>s+a.actual,0)/Math.max(1,this.agents.length),zones:this.geometry?[]:zones.map(z=>{const occupancy=this.agents.filter(a=>a.p.x>=z.x&&a.p.x<z.x+z.w).length;const area=z.w*z.h-obstacles.reduce((s,o)=>s+Math.max(0,Math.min(z.x+z.w,o.x+o.w)-Math.max(z.x,o.x))*o.h,0);return {name:z.name,occupancy,density:occupancy/area};})};}
 }
