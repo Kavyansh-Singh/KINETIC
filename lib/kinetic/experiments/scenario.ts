@@ -14,6 +14,7 @@ export type ScenarioResult = {
   offered: number; admitted: number; rejected: number; departed: number;
   zones: ZoneExposure[]; frames: ScenarioFrame[];
 };
+export type ScenarioCapture = { id:string; runId:string; checkpoint:EngineCheckpoint };
 export type ComparisonInput = { checkpoint: EngineCheckpoint; venue: Venue; horizonSeconds: number; spec: ScenarioSpec };
 export const CLEARANCE_LIMIT = 300;
 export const METRIC_KEYS = ["peakOccupancy","queuePersonMinutes","clearance","throughput","transfer","rejected"] as const;
@@ -36,18 +37,20 @@ export function runScenario({checkpoint,venue,horizonSeconds,spec}: ComparisonIn
   function frame() {
     frames.push({seconds:(e.tick-start)*DT,positions:e.agents.map(a=>({...a.p})),occupancy:e.agents.length,queued:queued(),departed:e.departures-initialDepartures});
   }
-  function observe(seconds:number) {
-    peakOccupancy=Math.max(peakOccupancy,e.agents.length);
-    queuePersonMinutes+=queued()*seconds/60;
+  function observeZones(seconds:number) {
     downstream.forEach((z,i)=>{
       const count=e.agents.filter(a=>a.p.x>=z.position.x&&a.p.x<z.position.x+z.widthMeters&&a.p.y>=z.position.y&&a.p.y<z.position.y+z.heightMeters).length;
       const m=zones[i];m.peak=Math.max(m.peak,count);m.personMinutes+=count*seconds/60;
       if(z.capacity>0)m.excessPersonMinutes+=Math.max(0,count-z.capacity)*seconds/60;
     });
   }
-  observe(0);frame();
+  observeZones(0);frame();
   const steps=Math.round(horizonSeconds/DT);
-  for(let i=1;i<=steps;i++){e.step();observe(DT);if(i%20===0||i===steps)frame();}
+  for(let i=1;i<=steps;i++){
+    e.step();peakOccupancy=Math.max(peakOccupancy,e.agents.length);queuePersonMinutes+=queued()*DT/60;
+    if(i%10===0)observeZones(1);
+    if(i%20===0||i===steps)frame();
+  }
   const offered=e.offered-initialOffered,admitted=e.arrivals-initialArrivals,departed=e.departures-initialDepartures;
   // Counterfactual clearance at horizon end: stop new arrivals, drain using the same gate service.
   const drain=Engine.fromCheckpoint(e.checkpoint());
