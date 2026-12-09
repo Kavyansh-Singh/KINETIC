@@ -118,7 +118,7 @@ export class Engine{
  /** Clone all mutable simulation state; route caches are deterministic derived data. */
  checkpoint():EngineCheckpoint {
   if(!this.geometry)throw Error("Checkpoints require saved venue geometry.");
-  return structuredClone({version:1,config:this.config,geometry:this.geometry,policy:this.policy,agents:this.agents,queues:this.queues,arrivals:this.arrivals,departures:this.departures,gateDepartures:this.gateDepartures,tick:this.tick,rng:this.rng,demand:this.demand,credit:this.credit,entryDemand:this.entryDemand,offered:this.offered});
+  return structuredClone<EngineCheckpoint>({version:1,config:this.config,geometry:this.geometry,policy:this.policy,agents:this.agents,queues:this.queues,arrivals:this.arrivals,departures:this.departures,gateDepartures:this.gateDepartures,tick:this.tick,rng:this.rng,demand:this.demand,credit:this.credit,entryDemand:this.entryDemand,offered:this.offered});
  }
  static fromCheckpoint(source:EngineCheckpoint):Engine {
   const c=structuredClone(source);
