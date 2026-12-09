@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Stage, Layer, Group, Rect, Text, Line, Transformer } from "react-konva";
+import { Stage, Layer, Group, Rect, Text, Line, Transformer, Shape } from "react-konva";
 import type Konva from "konva";
 import { useStore } from "zustand";
 import type { EditorStore } from "@/lib/kinetic/editor/store";
 import { GRID_METERS, MIN_SIZE_METERS, moveZone } from "@/lib/kinetic/editor/geometry";
 import type { Zone, ZoneKind } from "@/lib/kinetic/venue";
+
+import type { NavigationGrid } from "@/lib/kinetic/simulation/navigation-grid";
 
 const colors: Record<ZoneKind, string> = {
   stage: "#a78bfa", "food-stall": "#fbbf24", entry: "#22d3ee", exit: "#34d399",
@@ -14,7 +16,7 @@ const colors: Record<ZoneKind, string> = {
   walkway: "#64748b", amenity: "#fbbf24", assembly: "#60a5fa",
 };
 
-export default function VenueCanvas({ store }: { store: EditorStore }) {
+export default function VenueCanvas({ store, navigationGrid }: { store: EditorStore; navigationGrid: NavigationGrid | null }) {
   const host = useRef<HTMLDivElement>(null);
   const nodes = useRef(new Map<string, Konva.Group>());
   const transformer = useRef<Konva.Transformer>(null);
@@ -94,6 +96,16 @@ export default function VenueCanvas({ store }: { store: EditorStore }) {
               {zone.rotationDegrees !== 0 && <Line points={direction(zone)} stroke="#f8fafc" strokeWidth={1.2 / scale} listening={false} />}
             </Group>;
           })}
+          {navigationGrid && <Shape listening={false} sceneFunc={ctx => {
+            const g = navigationGrid;
+            const paint = (x: number, y: number, color: string) => {
+              ctx.fillStyle = color;
+              ctx.fillRect(x*g.cellSize,y*g.cellSize,Math.min(g.cellSize,g.widthMeters-x*g.cellSize),Math.min(g.cellSize,g.heightMeters-y*g.cellSize));
+            };
+            for(let y=0;y<g.height;y++) for(let x=0;x<g.width;x++) paint(x,y,g.blocked[y*g.width+x]?"rgba(239,68,68,0.38)":"rgba(20,184,166,0.16)");
+            for(const [map,color] of [[g.entries,"rgba(34,197,94,0.65)"],[g.exits,"rgba(59,130,246,0.65)"],[g.destinations,"rgba(250,204,21,0.65)"]] as const)
+              for(const cells of map.values()) for(const p of cells) paint(p.x,p.y,color);
+          }} />}
           <Transformer ref={transformer} rotateEnabled={false} flipEnabled={false} keepRatio={false}
             enabledAnchors={["bottom-right"]} anchorSize={12 / scale} borderStroke="#22d3ee" anchorFill="#22d3ee" anchorStroke="#e2e8f0" ignoreStroke
             boundBoxFunc={(oldBox, newBox) => {
