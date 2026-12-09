@@ -52,22 +52,26 @@ export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fix
     let raf = 0;
     let timer: ReturnType<typeof setInterval> | null = null;
     let previousTelemetry: { time: number; spawned: number; exited: number } | null = null;
-    const occupancyHistory: number[] = [];
+    const occupancyHistory: { time: number; occupancy: number }[] = [];
     const publish = () => {
       // Publish measured engine state for the forecast chart; no synthetic values
       // are injected once a real project engine is running.
       const measured = snapshot?.metrics;
       if (measured && typeof window !== "undefined") {
         const occupancy = measured.activePedestrianCount;
-        occupancyHistory.push(occupancy);
-        if (occupancyHistory.length > 6) occupancyHistory.shift();
         const elapsed = measured.elapsedSeconds;
+        occupancyHistory.push({ time: elapsed, occupancy });
+        while (occupancyHistory.length && elapsed - occupancyHistory[0].time > 360) occupancyHistory.shift();
         const deltaMinutes = previousTelemetry ? (elapsed - previousTelemetry.time) / 60 : 0;
         const inflow = previousTelemetry && deltaMinutes > 0
           ? Math.max(0, measured.spawnedPedestrianCount - previousTelemetry.spawned) / deltaMinutes : 0;
         const outflow = previousTelemetry && deltaMinutes > 0
           ? Math.max(0, measured.exitedPedestrianCount - previousTelemetry.exited) / deltaMinutes : 0;
-        const lag = (minutes: number) => occupancyHistory[Math.max(0, occupancyHistory.length - 1 - minutes)] ?? occupancy;
+        const lag = (minutes: number) => {
+          const targetTime = elapsed - minutes * 60;
+          const sample = [...occupancyHistory].reverse().find(item => item.time <= targetTime);
+          return sample?.occupancy ?? occupancy;
+        };
         window.dispatchEvent(new CustomEvent("kinetic:telemetry", { detail: {
           zone_id: "whole-venue",
           current_occupancy: occupancy,
