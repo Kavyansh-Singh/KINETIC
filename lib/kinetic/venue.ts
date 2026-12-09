@@ -4,14 +4,48 @@ import type { Pedestrian } from "./simulation/types";
 
 const point = z.object({ x: z.number(), y: z.number() });
 const positive = z.number().positive();
+export const zoneKindSchema = z.enum(["entry", "exit", "stage", "walkway", "amenity", "assembly", "food-stall", "wall", "seating", "washroom"]);
+export type ZoneKind = z.infer<typeof zoneKindSchema>;
+export const rotationSchema = z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]);
+export type QuarterTurn = z.infer<typeof rotationSchema>;
+
+/** Illustrative, editable parameters; not verified venue throughput or capacity. */
+export const objectDefaults: Record<ZoneKind, { name: string; widthMeters: number; heightMeters: number; capacity: number; serviceRatePerMinute: number; arrivalRatePerMinute: number; attractionWeight: number; dwellTimeSeconds: number }> = {
+  stage: { name: "Stage", widthMeters: 12, heightMeters: 8, capacity: 150, serviceRatePerMinute: 0, arrivalRatePerMinute: 0, attractionWeight: 5, dwellTimeSeconds: 300 },
+  "food-stall": { name: "Food stall", widthMeters: 5, heightMeters: 4, capacity: 15, serviceRatePerMinute: 6, arrivalRatePerMinute: 0, attractionWeight: 2, dwellTimeSeconds: 120 },
+  entry: { name: "Entry gate", widthMeters: 4, heightMeters: 3, capacity: 20, serviceRatePerMinute: 60, arrivalRatePerMinute: 30, attractionWeight: 0, dwellTimeSeconds: 0 },
+  exit: { name: "Exit gate", widthMeters: 4, heightMeters: 3, capacity: 20, serviceRatePerMinute: 60, arrivalRatePerMinute: 0, attractionWeight: 0, dwellTimeSeconds: 0 },
+  wall: { name: "Wall", widthMeters: 10, heightMeters: 0.5, capacity: 0, serviceRatePerMinute: 0, arrivalRatePerMinute: 0, attractionWeight: 0, dwellTimeSeconds: 0 },
+  seating: { name: "Seating", widthMeters: 8, heightMeters: 5, capacity: 40, serviceRatePerMinute: 0, arrivalRatePerMinute: 0, attractionWeight: 2, dwellTimeSeconds: 180 },
+  washroom: { name: "Washroom", widthMeters: 5, heightMeters: 4, capacity: 10, serviceRatePerMinute: 4, arrivalRatePerMinute: 0, attractionWeight: 1, dwellTimeSeconds: 90 },
+  walkway: { name: "Walkway", widthMeters: 10, heightMeters: 5, capacity: 100, serviceRatePerMinute: 0, arrivalRatePerMinute: 0, attractionWeight: 0, dwellTimeSeconds: 0 },
+  amenity: { name: "Amenity", widthMeters: 6, heightMeters: 4, capacity: 20, serviceRatePerMinute: 6, arrivalRatePerMinute: 0, attractionWeight: 2, dwellTimeSeconds: 120 },
+  assembly: { name: "Assembly", widthMeters: 10, heightMeters: 10, capacity: 100, serviceRatePerMinute: 0, arrivalRatePerMinute: 0, attractionWeight: 1, dwellTimeSeconds: 60 },
+};
+
 export const zoneSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
-  kind: z.enum(["entry", "exit", "stage", "walkway", "amenity", "assembly"]),
+  kind: zoneKindSchema,
+  /** Top-left of the axis-aligned footprint; quarter turns swap width and height. */
   position: point,
   widthMeters: positive,
   heightMeters: positive,
   capacity: z.number().int().nonnegative(),
+  rotationDegrees: rotationSchema.default(0),
+  serviceRatePerMinute: z.number().nonnegative().optional(),
+  arrivalRatePerMinute: z.number().nonnegative().optional(),
+  attractionWeight: z.number().nonnegative().optional(),
+  dwellTimeSeconds: z.number().nonnegative().optional(),
+}).transform(zone => {
+  const defaults = objectDefaults[zone.kind];
+  return {
+    ...zone,
+    serviceRatePerMinute: zone.serviceRatePerMinute ?? defaults.serviceRatePerMinute,
+    arrivalRatePerMinute: zone.arrivalRatePerMinute ?? defaults.arrivalRatePerMinute,
+    attractionWeight: zone.attractionWeight ?? defaults.attractionWeight,
+    dwellTimeSeconds: zone.dwellTimeSeconds ?? defaults.dwellTimeSeconds,
+  };
 });
 export const connectionSchema = z.object({
   id: z.string().min(1),
@@ -24,10 +58,11 @@ export const venueSchema = z.object({
   schemaVersion: z.literal(1),
   widthMeters: positive,
   heightMeters: positive,
-  zones: z.array(zoneSchema),
-  connections: z.array(connectionSchema),
+  zones: z.array(zoneSchema).max(1000),
+  connections: z.array(connectionSchema).max(4000),
 }).superRefine((venue, ctx) => {
   const ids = new Set(venue.zones.map(zone => zone.id));
+  if (new Set(venue.connections.map(edge => edge.id)).size !== venue.connections.length) ctx.addIssue({ code: "custom", message: "Duplicate connection IDs" });
   if (ids.size !== venue.zones.length) ctx.addIssue({ code: "custom", message: "Duplicate zone IDs" });
   for (const zone of venue.zones) {
     if (zone.position.x < 0 || zone.position.y < 0 ||
