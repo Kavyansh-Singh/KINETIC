@@ -22,10 +22,10 @@ export function KineticShell({ children, account }: { children: ReactNode; accou
     <div className="flex min-h-screen">
       {mobileOpen && <button type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="fixed inset-0 z-30 bg-black/60 lg:hidden" />}
       <aside className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-slate-800 bg-[#0c1420] transition-[width,transform] lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${collapsed ? "lg:w-20" : "lg:w-64"} ${mobileOpen ? "translate-x-0" : "-translate-x-full"}`}>
-        <div className="flex h-20 items-center gap-3 px-4">
+        <div className={`flex items-center gap-3 px-4 ${collapsed ? "h-28 lg:flex-col lg:justify-center lg:gap-1" : "h-20"}`}>
           <div className="grid size-10 shrink-0 place-items-center rounded-lg bg-cyan-400 text-slate-950"><Activity /></div>
           <div className={collapsed ? "lg:hidden" : ""}><p className="font-bold tracking-[.16em]">KINETIC</p><p className="text-xs text-slate-400">Crowd intelligence</p></div>
-          <Button variant="ghost" size="icon" aria-label="Collapse sidebar" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} className="ml-auto hidden lg:inline-flex"><PanelLeftClose /></Button>
+          <Button variant="ghost" size="icon" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} className={collapsed ? "hidden lg:inline-flex" : "ml-auto hidden lg:inline-flex"}><PanelLeftClose /></Button>
         </div>
         <nav aria-label="Main navigation" className="space-y-1 px-3">
           {navigation.map(({ label, href, icon: Icon }) => {
