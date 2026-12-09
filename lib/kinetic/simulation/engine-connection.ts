@@ -1,4 +1,4 @@
-import { Engine, defaults, DT, R, type VenueGeometry } from "../../../simulation/src/engine";
+import { Engine, defaults, DT, R, type VenueGeometry, type EngineCheckpoint, type RoutePolicy } from "../../../simulation/src/engine";
 import type { Venue } from "../venue";
 import type { Pedestrian } from "./types";
 import type { DensityHeatmap } from "../analytics/types";
@@ -25,7 +25,7 @@ export function geometryFromVenue(venue: Venue): VenueGeometry {
       if (!candidates.length) throw Error(`${z.name} is blocked by a solid obstacle or venue edge. Move or resize this gate in Studio.`);
       point = candidates[0];
     }
-    return { id: z.id, name: z.name, point, rate: rate / 60 };
+    return { id: z.id, name: z.name, point, rate: rate / 60, capacity: z.capacity };
   };
   return {
     width: venue.widthMeters, height: venue.heightMeters, obstacles,
@@ -35,7 +35,11 @@ export function geometryFromVenue(venue: Venue): VenueGeometry {
 }
 
 /** Adapter for the shared deterministic simulation core; no fixture fallback. */
-export function createProjectEngine(venue: Venue): PlaybackEngine {
+export interface ProjectPlaybackEngine extends PlaybackEngine {
+  checkpoint(): EngineCheckpoint;
+  setRoutePolicy(policy: RoutePolicy): void;
+}
+export function createProjectEngine(venue: Venue): ProjectPlaybackEngine {
   const geometry = geometryFromVenue(venue);
   const makeEngine = () => new Engine({ ...defaults, maxCrowd: MAX_CROWD }, geometry);
   let engine = makeEngine();
@@ -96,6 +100,8 @@ export function createProjectEngine(venue: Venue): PlaybackEngine {
   return {
     fixedStepSeconds: DT,
     readSnapshot: () => snapshot,
+    checkpoint: () => engine.checkpoint(),
+    setRoutePolicy: policy => engine.setPolicy(policy),
     step(dt) {
       if (Math.abs(dt - DT) > 1e-9) throw Error("Unexpected simulation timestep");
       if (snapshot.completed) return;
