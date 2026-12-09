@@ -33,7 +33,7 @@ unreachable entrances report an error while retaining the saved map.
 - Density uses one-second samples, full cell area (not obstacle-subtracted
   walkable area), including empty samples. Paths are limited to 200 agents
   for display. No live camera data, forecasting or safety certification.
-- No database run, telemetry or prediction writes. No new SQL migration.
+- No database run, telemetry or prediction writes. Confirmed Scenario Lab decisions are recorded in existing interventions; see docs/scenario-lab.md. No new SQL migration.
 - Prototype limits: 1000 m dimensions, 16 entry/exit gates each, 200 obstacles,
   6000 arrivals/min per entry and 600 exits/min per exit.
 
