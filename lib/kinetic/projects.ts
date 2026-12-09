@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { venueSchema, type Project } from "./venue";
+import type { Project } from "./venue";
+import { mapProject, projectFields } from "./project-mapping";
 import { z } from "zod";
 
 export async function requireUser() {
@@ -10,30 +11,23 @@ export async function requireUser() {
   return { supabase, user: data.user };
 }
 
-const rowSchema = z.object({
-  id: z.string().uuid(),
-  name: z.string(),
-  venue: venueSchema,
-  updated_at: z.string(),
-  simulations: z.array(z.object({ count: z.number().int().nonnegative() })),
-});
-const fields = "id,name,venue,updated_at,simulations(count)";
-function mapProject(value: unknown): Project {
-  const row = rowSchema.parse(value);
-  return { id: row.id, name: row.name, venue: row.venue, updatedAt: row.updated_at, simulationCount: row.simulations[0]?.count ?? 0 };
-}
-
 export async function listProjects(): Promise<Project[]> {
   const { supabase, user } = await requireUser();
-  const { data, error } = await supabase.from("projects").select(fields).eq("owner_id", user.id).order("updated_at", { ascending: false });
-  if (error) throw new Error("Unable to load projects. Check the database migration and connection.");
+  const { data, error } = await supabase.from("venues").select(projectFields).eq("created_by", user.id).order("updated_at", { ascending: false });
+  if (error) {
+    console.error("KINETIC venues query:", error.code, error.message);
+    throw new Error("Unable to load venues. Check the existing database schema and grants.");
+  }
   return (data ?? []).map(mapProject);
 }
 
 export async function findProject(id: string): Promise<Project | null> {
   if (!z.string().uuid().safeParse(id).success) return null;
   const { supabase, user } = await requireUser();
-  const { data, error } = await supabase.from("projects").select(fields).eq("owner_id", user.id).eq("id", id).maybeSingle();
-  if (error) throw new Error("Unable to load project.");
+  const { data, error } = await supabase.from("venues").select(projectFields).eq("created_by", user.id).eq("id", id).maybeSingle();
+  if (error) {
+    console.error("KINETIC venue query:", error.code, error.message);
+    throw new Error("Unable to load venue.");
+  }
   return data ? mapProject(data) : null;
 }
