@@ -3,6 +3,7 @@ import type { Venue, Zone } from "@/lib/kinetic/venue";
 const colors: Record<Zone["kind"], string> = {
   entry: "#22d3ee", exit: "#34d399", stage: "#a78bfa",
   walkway: "#64748b", amenity: "#fbbf24", assembly: "#60a5fa",
+  "food-stall": "#fbbf24", wall: "#94a3b8", seating: "#60a5fa", washroom: "#f472b6",
 };
 
 export function VenueMap({ venue, compact = false }: { venue: Venue; compact?: boolean }) {
