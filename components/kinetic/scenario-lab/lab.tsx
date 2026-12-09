@@ -13,10 +13,10 @@ const fmt=(n:number)=>n.toFixed(1);
 function Replay({venue,result,seconds,color}:{venue:Venue;result:ScenarioResult;seconds:number;color:string}){
   const f=[...result.frames].reverse().find(f=>f.seconds<=seconds+.001)??result.frames[0];
   return <div className="min-w-0 rounded-lg border border-slate-700 p-3">
-    <h4 className="font-semibold" style={{color}}>{result.spec.baseline?"No intervention":POLICY_NAMES[result.spec.policy]}</h4>
+    <h4 className="font-semibold" style={{color}}>{result.spec.baseline?"Baseline · "+POLICY_NAMES[result.spec.policy]:POLICY_NAMES[result.spec.policy]}</h4>
     <p className="text-xs text-slate-400">{fmt(f.seconds)} s · {f.occupancy} present · {f.queued} queued · {f.departed} exited</p>
     <svg role="img" aria-label="Recorded scenario pedestrian positions" viewBox={`0 0 ${venue.widthMeters} ${venue.heightMeters}`} className="mt-3 h-44 w-full rounded bg-slate-950">
-      {venue.zones.map(z=><rect key={z.id} x={z.position.x} y={z.position.y} width={z.widthMeters} height={z.heightMeters} fill={z.kind==="exit"?"#166534":z.kind==="entry"?"#155e75":z.kind==="wall"?"#94a3b8":"#334155"} fillOpacity={["entry","exit","wall"].includes(z.kind)?.8:.4} stroke="#475569" strokeWidth=".15"/>)}
+      {venue.zones.map(z=><rect key={z.id} x={z.position.x} y={z.position.y} width={z.widthMeters} height={z.heightMeters} fill={z.kind==="exit"?"#166534":z.kind==="entry"?"#155e75":z.kind==="wall"?"#94a3b8":"#334155"} fillOpacity={["entry","exit","wall"].includes(z.kind) ? .8 : .4} stroke="#475569" strokeWidth=".15"/>)}
       {f.positions.map((p,i)=><circle key={i} cx={p.x} cy={p.y} r={Math.max(.24,venue.widthMeters/280)} fill={color}/>)}
     </svg>
   </div>;
@@ -50,10 +50,10 @@ export function ScenarioLab({venue,capture,projectId,layoutVersion,onClose,onApp
   const stopWorkers=()=>{generation.current++;workers.current.forEach(w=>w.terminate());workers.current=[];};
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;generation.current++;workers.current.forEach(w=>w.terminate());workers.current=[];};},[]);
   useEffect(()=>{
-    if(!playing||!results.length)return;
+    if(!playing||!results.length||seconds>=results[0].horizonSeconds)return;
     const timer=setInterval(()=>setSeconds(s=>Math.min(results[0].horizonSeconds,s+2)),400);
     return()=>clearInterval(timer);
-  },[playing,results]);
+  },[playing,results,seconds]);
   const comparisonHorizon=results[0]?.horizonSeconds??horizon;
   const ranked=results.length===3?rankScenarios(results,weights):[];
   const baseline=ranked.find(r=>r.result.spec.baseline);
@@ -84,7 +84,7 @@ export function ScenarioLab({venue,capture,projectId,layoutVersion,onClose,onApp
   async function apply(){
     if(!chosen||!baseline||!confirmed||!validWeights||saveLock.current)return;
     saveLock.current=true;setSaving(true);setError("");
-    const summarize=(row:typeof chosen)=>({
+    const summarize=(row:ReturnType<typeof rankScenarios>[number])=>({
       peakOccupancy:row.result.peakOccupancy,queuePersonMinutes:row.result.queuePersonMinutes,
       clearanceSeconds:row.result.clearanceSeconds,clearanceRemaining:row.result.clearanceRemaining,
       throughputPerMinute:row.result.throughputPerMinute,offered:row.result.offered,admitted:row.result.admitted,rejected:row.result.rejected,transfer:row.costs.transfer
@@ -99,9 +99,9 @@ export function ScenarioLab({venue,capture,projectId,layoutVersion,onClose,onApp
     }catch{if(alive.current)setError("Unable to record the decision. Main simulation was not changed. Retry the same confirmation.");}
     finally{saveLock.current=false;if(alive.current)setSaving(false);}
   }
-  return <section id="scenario-lab" className="space-y-4 rounded-xl border border-cyan-900 bg-[#0c1420] p-4" aria-label="Scenario Lab">
+  return <section className="space-y-4 rounded-xl border border-cyan-900 bg-[#0c1420] p-4" aria-label="Scenario Lab">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs uppercase tracking-widest text-cyan-400">Counterfactual analysis</p><h2 className="mt-1 text-xl font-semibold">Scenario Lab</h2><p className="text-sm text-slate-400">Main simulation frozen at {(capture.checkpoint.tick*.1).toFixed(1)}s · seed {capture.checkpoint.config.seed} · {capture.checkpoint.agents.length} pedestrians</p></div><Button variant="outline" disabled={saving} onClick={onClose}>Close without applying</Button></div>
-    <p className="text-xs text-slate-400">Compare the current allocation policy against two alternatives. Only future admitted pedestrians are reassigned; existing paths and queues are preserved. Offered demand and random draws are identical. Actual admission can differ if a spawn is blocked or capacity is reached.</p>
+    <p className="text-xs text-slate-400">Compare the current allocation policy against two alternatives. Only future admitted pedestrians receive alternative routes; existing paths and queues are preserved. Offered demand and random draws are identical. Actual admission can differ if a spawn is blocked or capacity is reached.</p>
     <div className="flex flex-wrap items-end gap-3"><label className="text-sm">Simulated horizon (10–300 s)<input type="number" min={10} max={300} step={1} disabled={running||saving} value={horizon} onChange={e=>setHorizon(Number(e.target.value))} className="ml-2 w-24 rounded border border-slate-700 bg-slate-950 p-2"/></label>
       <Button disabled={running||saving||!Number.isInteger(horizon)||horizon<10||horizon>300} onClick={start}>{running?"Comparing…":"Run all scenarios"}</Button>
       {running&&<Button variant="outline" onClick={()=>{stopWorkers();setRunning(false);setResults([]);}}>Cancel</Button>}
@@ -109,7 +109,7 @@ export function ScenarioLab({venue,capture,projectId,layoutVersion,onClose,onApp
     </div>
     {error&&<p role="alert" className="rounded border border-red-900 p-3 text-sm text-red-300">{error}</p>}
     {ranked.length>0&&<>
-      <div className="flex flex-wrap items-center gap-2"><Button size="sm" variant="outline" onClick={()=>{if(seconds>=comparisonHorizon)setSeconds(0);setPlaying(p=>!p);}}>{playing&&seconds<comparisonHorizon?"Pause replay":"Play replay"}</Button><input aria-label="Synchronized scenario replay time" type="range" min={0} max={comparisonHorizon} step={1} value={seconds} onChange={e=>{setPlaying(false);setSeconds(Number(e.target.value));}} className="min-w-32 flex-1"/><span className="text-sm tabular-nums">{seconds}s / {comparisonHorizon}s</span></div>
+      <div className="flex flex-wrap items-center gap-2"><Button size="sm" variant="outline" onClick={()=>{if(seconds>=comparisonHorizon){setSeconds(0);setPlaying(true);}else setPlaying(p=>!p);}}>{playing&&seconds<comparisonHorizon?"Pause replay":"Play replay"}</Button><input aria-label="Synchronized scenario replay time" type="range" min={0} max={comparisonHorizon} step={1} value={seconds} onChange={e=>{setPlaying(false);setSeconds(Number(e.target.value));}} className="min-w-32 flex-1"/><span className="text-sm tabular-nums">{seconds}s / {comparisonHorizon}s</span></div>
       <div className="grid gap-3 lg:grid-cols-3">{results.map((r,i)=><Replay key={r.spec.id} venue={venue} result={r} seconds={seconds} color={colors[i]}/>)}</div>
       <div className="grid gap-3 lg:grid-cols-3"><Trend results={results} metric="occupancy" title="Occupancy (people)"/><Trend results={results} metric="queued" title="Queued (people)"/><Trend results={results} metric="departed" title="Cumulative exits (people)"/></div>
       <div className="flex flex-wrap gap-3 text-xs">{results.map((r,i)=><span key={r.spec.id} style={{color:colors[i]}}>{r.spec.baseline?"Baseline":POLICY_NAMES[r.spec.policy]}</span>)}</div>
