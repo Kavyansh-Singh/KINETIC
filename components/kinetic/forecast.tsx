@@ -42,7 +42,7 @@ export function Forecast() {
             const occupancy = Math.max(0, body.current_occupancy + h * (body.inflow_per_min - body.outflow_per_min));
             return { horizon_minutes: h, predicted_occupancy: occupancy,
               predicted_density_per_m2: occupancy / body.area_m2, model_version: "local-flow-v1",
-              data_source: "current simulation telemetry", method: "mathematical_baseline" };
+              data_source: live ? "live simulation telemetry" : "synthetic demo telemetry", method: "mathematical_baseline" };
           }) });
           setError("ML service unavailable — showing deterministic mathematical baseline.");
         }
