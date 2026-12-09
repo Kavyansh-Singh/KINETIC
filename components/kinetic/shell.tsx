@@ -29,7 +29,7 @@ export function KineticShell({ children, account }: { children: ReactNode; accou
         </div>
         <nav aria-label="Main navigation" className="space-y-1 px-3">
           {navigation.map(({ label, href, icon: Icon }) => {
-            const active = pathname === href || (href === "/simulator" && pathname.startsWith("/studio/"));
+            const active = pathname === href || (href === "/simulator" && (pathname.startsWith("/studio/") || pathname.startsWith("/simulator/")));
             return <Link key={href} href={href} onClick={() => setMobileOpen(false)} title={label} aria-current={active ? "page" : undefined} className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm ${active ? "bg-cyan-400/10 text-cyan-300" : "text-slate-400 hover:bg-slate-800 hover:text-white"}`}><Icon className="size-5 shrink-0" /><span className={collapsed ? "lg:sr-only" : ""}>{label}</span></Link>;
           })}
         </nav>
