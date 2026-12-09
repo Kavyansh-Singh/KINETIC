@@ -118,6 +118,8 @@ export interface Project {
   venue: Venue;
   updatedAt: string;
   simulationCount: number;
+  /** When present, the fallback layout must not be edited or rendered as stored data. */
+  layoutIssue?: string;
 }
 export type Template = "blank" | "festival";
 export function createVenue(template: Template): Venue {
