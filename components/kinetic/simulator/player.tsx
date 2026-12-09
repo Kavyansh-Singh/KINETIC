@@ -1,0 +1,205 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Play, Pause, RotateCcw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { CanvasRenderer, type RenderOptions } from "@/lib/kinetic/simulation/canvas-renderer";
+import { FixedStepClock } from "@/lib/kinetic/simulation/fixed-clock";
+import { PLAYBACK_SPEEDS, type PlaybackEngine, type PlaybackSnapshot, type PlaybackSpeed } from "@/lib/kinetic/simulation/playback";
+import { createRendererFixture } from "@/lib/kinetic/simulation/renderer-fixture";
+import { createProjectEngine } from "@/lib/kinetic/simulation/engine-connection";
+import type { Venue } from "@/lib/kinetic/venue";
+
+type Phase = "idle" | "playing" | "paused" | "completed" | "unavailable" | "failed";
+interface Commands { play(): void; pause(): void; reset(): void; speed(value: PlaybackSpeed): void; layers(value: RenderOptions): void }
+type HudFrame = Pick<PlaybackSnapshot, "elapsedSeconds" | "metrics" | "queues" | "completed"> & { heatmapSampleCount: number | null };
+interface Hud { phase: Phase; frame: HudFrame | null; limited: boolean; error: string }
+const initialHud: Hud = { phase: "idle", frame: null, limited: false, error: "" };
+
+export function SimulationPlayer({ venue, fixture = false }: { venue: Venue; fixture?: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const commands = useRef<Commands | null>(null);
+  const [hud, setHud] = useState<Hud>(initialHud);
+  const [speed, setSpeed] = useState<PlaybackSpeed>(1);
+  const [layers, setLayers] = useState<RenderOptions>({ trails: false, heatmap: true, paths: false });
+  const speedRef = useRef<PlaybackSpeed>(1);
+  const layersRef = useRef<RenderOptions>({ trails: false, heatmap: true, paths: false });
+
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    let engine: PlaybackEngine | null;
+    let renderer: CanvasRenderer;
+    let clock: FixedStepClock | null;
+    try {
+      renderer = new CanvasRenderer(element, venue);
+      engine = fixture ? createRendererFixture() : createProjectEngine(venue);
+      clock = engine ? new FixedStepClock(engine.fixedStepSeconds) : null;
+    } catch {
+      setHud({ phase: "failed", frame: null, limited: false, error: "Unable to initialise canvas or engine." });
+      return;
+    }
+    let phase: Phase = engine ? "idle" : "unavailable";
+    let playbackSpeed: PlaybackSpeed = speedRef.current;
+    let options: RenderOptions = layersRef.current;
+    let snapshot: PlaybackSnapshot | null = null;
+    let drawn: PlaybackSnapshot | null = null;
+    let dirty = true;
+    let limited = false;
+    let error = "";
+    let lastTick = performance.now();
+    let lastHud = -Infinity;
+    let raf = 0;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const publish = () => {
+      // The HUD is the only React-facing simulation update: no agent components.
+      setHud({ phase, frame: snapshot ? { elapsedSeconds: snapshot.elapsedSeconds, metrics: snapshot.metrics, queues: snapshot.queues, completed: snapshot.completed, heatmapSampleCount: snapshot.heatmap?.sampleCount ?? null } : null, limited, error });
+      lastHud = performance.now();
+    };
+    const stopTimer = () => { if (timer !== null) clearInterval(timer); timer = null; };
+    const fail = (message: string) => {
+      stopTimer();
+      clock?.clear();
+      phase = "failed";
+      error = message;
+      publish();
+    };
+    try { snapshot = engine?.readSnapshot() ?? null; }
+    catch { fail("Unable to read engine state."); }
+    const tick = () => {
+      if (!engine || !clock || phase !== "playing") return;
+      const now = performance.now();
+      const elapsed = (now - lastTick) / 1000;
+      lastTick = now;
+      try {
+        const result = clock.advance(elapsed, playbackSpeed, dt => {
+          engine!.step(dt);
+          snapshot = engine!.readSnapshot();
+          return snapshot.completed;
+        });
+        limited = result.limited || (limited && now - lastHud < 250);
+        if (result.completed) { phase = "completed"; stopTimer(); publish(); }
+        else if (now - lastHud >= 250) publish();
+      } catch { fail("Engine step failed. Reset to retry."); }
+    };
+    const pause = () => {
+      if (phase !== "playing") return;
+      stopTimer();
+      clock?.clear();
+      phase = "paused";
+      publish();
+    };
+    commands.current = {
+      play() {
+        if (!engine || !clock || phase === "playing" || phase === "failed" || snapshot?.completed) return;
+        clock.clear();
+        lastTick = performance.now();
+        phase = "playing";
+        limited = false;
+        publish();
+        timer = setInterval(tick, 10);
+      },
+      pause,
+      reset() {
+        if (!engine) return;
+        stopTimer();
+        clock?.clear();
+        try {
+          engine.reset();
+          snapshot = engine.readSnapshot();
+          renderer.clearHistory();
+          dirty = true;
+          phase = "idle";
+          error = "";
+          limited = false;
+          publish();
+        } catch { fail("Engine reset failed."); }
+      },
+      speed(value) {
+        if (phase === "playing") tick(); // settle time at the old speed
+        playbackSpeed = value;
+        lastTick = performance.now();
+        publish();
+      },
+      layers(value) {
+        if (options.trails !== value.trails) renderer.clearHistory();
+        options = value;
+        dirty = true;
+      },
+    };
+    const resize = () => {
+      const rect = element.getBoundingClientRect();
+      renderer.resize(rect.width, rect.height, window.devicePixelRatio || 1);
+      dirty = true;
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    window.addEventListener("resize", resize);
+    resize();
+    const paint = () => {
+      try {
+        if (dirty || drawn !== snapshot) {
+          renderer.draw(snapshot, options);
+          drawn = snapshot;
+          dirty = false;
+        }
+        raf = requestAnimationFrame(paint);
+      } catch { fail("Canvas rendering failed."); }
+    };
+    raf = requestAnimationFrame(paint);
+    const visibility = () => { if (document.hidden) pause(); };
+    document.addEventListener("visibilitychange", visibility);
+    publish();
+    return () => {
+      commands.current = null;
+      stopTimer();
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [venue, fixture]);
+
+  const metrics = hud.frame?.metrics;
+  const queues = hud.frame?.queues;
+  const available = hud.phase !== "unavailable" && hud.frame !== null;
+  const playing = hud.phase === "playing";
+  const changeSpeed = (value: PlaybackSpeed) => { speedRef.current = value; setSpeed(value); commands.current?.speed(value); };
+  const toggle = (key: keyof RenderOptions) => {
+    const next = { ...layersRef.current, [key]: !layersRef.current[key] };
+    layersRef.current = next;
+    setLayers(next);
+    commands.current?.layers(next);
+  };
+  const stats = [
+    { label: "Active pedestrians", value: metrics?.activePedestrianCount ?? "—" },
+    { label: "Elapsed simulation", value: hud.frame ? hud.frame.elapsedSeconds.toFixed(1) + " s" : "—" },
+    { label: "Mean exit throughput", value: metrics?.exitThroughputPeoplePerSecond == null ? "—" : metrics.exitThroughputPeoplePerSecond.toFixed(2) + " /s" },
+    { label: "People in queues", value: queues ? queues.reduce((n, q) => n + q.peopleCount, 0) : "—" },
+  ];
+  return <section className="space-y-4" aria-label="Simulation playback">
+    <div className="rounded-xl border border-slate-800 bg-[#0c1420] p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button className="bg-cyan-400 text-slate-950 hover:bg-cyan-300" disabled={!available || playing || hud.phase === "completed" || hud.phase === "failed"} onClick={() => commands.current?.play()}><Play />Play</Button>
+        <Button variant="outline" disabled={!playing} onClick={() => commands.current?.pause()}><Pause />Pause</Button>
+        <Button variant="outline" disabled={!available} onClick={() => commands.current?.reset()}><RotateCcw />Reset</Button>
+        <div className="flex flex-wrap gap-1" aria-label="Playback speed">{PLAYBACK_SPEEDS.map(value => <Button key={value} size="sm" variant={speed === value ? "secondary" : "ghost"} aria-pressed={speed === value} disabled={!available} onClick={() => changeSpeed(value)}>{value}x</Button>)}</div>
+        <span role="status" className="ml-auto text-sm text-slate-400">{hud.phase === "unavailable" ? "Engine not connected" : hud.phase}</span>
+      </div>
+      {fixture && <p className="mt-3 text-xs text-amber-300">Scripted renderer fixture · not a crowd simulation or prediction</p>}
+      {hud.limited && <p className="mt-2 text-xs text-amber-300">Device cannot keep up with requested speed; playback is slowing to preserve the fixed timestep.</p>}
+      {hud.error && <p role="alert" className="mt-2 text-sm text-red-300">{hud.error}</p>}
+    </div>
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{stats.map(stat => <div key={stat.label} className="rounded-xl border border-slate-800 bg-[#0c1420] p-4"><p className="text-xs text-slate-400">{stat.label}</p><p className="mt-2 text-xl font-semibold tabular-nums">{stat.value}</p></div>)}</div>
+    <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_240px]">
+      <div className="min-w-0 rounded-xl border border-slate-800 bg-[#0c1420] p-3 sm:p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Simulation canvas</h2><div className="flex flex-wrap gap-3 text-xs text-slate-300">{(["trails", "heatmap", "paths"] as const).map(key => <label key={key} className="flex items-center gap-1.5"><input type="checkbox" checked={layers[key]} onChange={() => toggle(key)} />{key === "paths" ? "Navigation paths" : key === "heatmap" ? "Density heatmap" : "Trails"}</label>)}</div></div>
+        <canvas ref={canvas} role="img" aria-label="Venue and pedestrian simulation visualization" className="block h-[360px] w-full rounded-lg bg-[#080d16] sm:h-[500px]" />
+        <p className="mt-2 text-xs text-slate-400">{venue.widthMeters} × {venue.heightMeters} m · Cyan dots: active agents. Heatmap: sampled mean density (people/m²), 0–4+ visual scale, not safety thresholds.</p>
+        {layers.heatmap && <div className="mt-2 flex max-w-64 items-center gap-2 text-[11px] text-slate-400"><span>0</span><div aria-hidden="true" className="h-2 flex-1 rounded bg-gradient-to-r from-sky-500 via-lime-400 to-red-500" /><span>4+ people/m²</span></div>}
+        <p className="mt-1 text-xs text-slate-500">Trails limited to 2,000 agents; optional paths to 200 agents. All active pedestrians are drawn.</p>
+      </div>
+      <aside className="rounded-xl border border-slate-800 bg-[#0c1420] p-4"><h2 className="font-semibold">Queue lengths</h2><p className="mt-1 text-xs text-slate-400">From engine queue metrics</p>{queues == null ? <p className="mt-4 text-sm text-slate-400">Queue data unavailable.</p> : queues.length === 0 ? <p className="mt-4 text-sm text-slate-400">No queues reported.</p> : <div className="mt-3 divide-y divide-slate-800">{queues.map(q => <div key={q.objectId} className="flex justify-between gap-2 py-3 text-sm"><span>{venue.zones.find(z => z.id === q.objectId)?.name ?? q.objectId}</span><span className="tabular-nums text-cyan-300">{q.peopleCount}</span></div>)}</div>}{hud.frame && <p className="mt-4 text-xs text-slate-400">{hud.frame.heatmapSampleCount !== null ? "Density samples: " + hud.frame.heatmapSampleCount : "Density samples unavailable"}</p>}</aside>
+    </div>
+  </section>;
+}
